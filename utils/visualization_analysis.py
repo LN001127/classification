@@ -12,8 +12,8 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.transforms as mtransforms
 
-from matplotlib.patches import Rectangle
 from tqdm import tqdm
+from matplotlib.patches import Rectangle
 
 
 from json_loader import load_json_with_cleanup
@@ -30,6 +30,7 @@ MAX_TRK_NUMs = 65536
 COLOR_DICT = {idx: (random.uniform(0.2, 0.8), 
                     random.uniform(0.2, 0.8), 
                     random.uniform(0.2, 0.8)) for idx in range(MAX_TRK_NUMs)}
+
 
 def single_frame_analysis(data: dict, data_idx: int, 
                           internel_trk: bool = False,

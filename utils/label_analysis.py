@@ -52,7 +52,7 @@ if __name__ == '__main__':
         )
 
         legend_labels = [
-            f"{type_dict[idx]} ({ordered_counts[idx]})"
+            f'{type_dict[idx]} ({ordered_counts[idx]})'
             for idx in ordered_counts.index
         ]
 

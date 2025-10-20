@@ -63,8 +63,8 @@ def single_frame_preprocess(data: dict):
 
 
 if __name__ == '__main__':
-    json_dir = './raw_data/172.21.213.76_MSF_TRK_20251016_110_trackOut_export'
-    save_path = osp.join('./data', json_dir.split('/')[-1] + '-data_dict.pkl')
+    json_dir = './raw_data/172.21.213.76_MSF_TRK_20251016_110515_export'
+    save_path = osp.join('./data/preprocessed_data', json_dir.split('/')[-1] + '-data_dict.pkl')
 
     json_path_list = glob.glob(osp.join(json_dir, '*.json'))
     data_dict = dict()

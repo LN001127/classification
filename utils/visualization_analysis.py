@@ -31,9 +31,23 @@ COLOR_DICT = {idx: (random.uniform(0.2, 0.8),
                     random.uniform(0.2, 0.8), 
                     random.uniform(0.2, 0.8)) for idx in range(MAX_TRK_NUMs)}
 
+LABEL_DICT = {
+    1: 'Small Car', 
+    2: 'Medium Car', 
+    3: 'Large Car', 
+    4: 'Motorcycle', 
+    5: 'Bicycle', 
+    6: 'Wide Large Target', 
+    7: 'Pedestrian', 
+    8: 'Unknown Target', 
+    9: 'Electric Vehicle',
+}
+
 
 def single_frame_analysis(data: dict, data_idx: int, 
                           internel_trk: bool = False,
+                          show_label: bool = True,
+                          label_df: pd.DataFrame = None,
                           return_fig: bool = False,
                           save: bool = False, save_path: str = None):
 
@@ -119,11 +133,16 @@ def single_frame_analysis(data: dict, data_idx: int,
 
         ax.add_patch(rect)
 
+        if label_df.loc[label_df['ID'] == trk_id_array[trk_idx], '类型'].shape[0] > 0:
+            trk_label = int(label_df.loc[label_df['ID'] == trk_id_array[trk_idx], '类型'].values[0])
+        else:
+            trk_label = None
+
         if center_x > -50 and center_x < 50 and center_y > 0 and center_y < 200:
             plt.text(
                 center_x, center_y + (height / 2) * 1.5, 
-                str(trk_id_array[trk_idx]),
-                fontsize=10,
+                LABEL_DICT[trk_label] if show_label and trk_label is not None else str(trk_id_array[trk_idx]),
+                fontsize=10 if show_label and trk_label is not None else 7,
                 ha='center', va='center',
                 color=COLOR_DICT[trk_id_array[trk_idx]]
             )
@@ -169,7 +188,7 @@ def single_frame_analysis(data: dict, data_idx: int,
 
 
 def _process_frame_worker(args):
-    data_idx, json_path, internel_trk = args
+    data_idx, json_path, internel_trk, show_label, label_df = args
     try:
         data = load_json_with_cleanup(json_path)
     except json.JSONDecodeError:
@@ -177,7 +196,7 @@ def _process_frame_worker(args):
         return None
 
     try:
-        fig = single_frame_analysis(data, data_idx, internel_trk, return_fig=True)
+        fig = single_frame_analysis(data, data_idx, internel_trk, show_label, label_df, return_fig=True)
 
         fig.canvas.draw()
         image = np.frombuffer(fig.canvas.tostring_argb(), dtype='uint8')
@@ -194,10 +213,10 @@ def _process_frame_worker(args):
         return None
 
 
-def multi_frame_analysis(json_dir: str, internel_trk: bool = False, save_path: str = None):
+def multi_frame_analysis(json_dir: str, internel_trk: bool = False, show_label: bool = True, label_df: pd.DataFrame = None, save_path: str = None):
     json_path_list = sorted(glob.glob(osp.join(json_dir, '*.json')))
     
-    tasks = [(idx, path, internel_trk) for idx, path in enumerate(json_path_list)]
+    tasks = [(idx, path, internel_trk, show_label, label_df) for idx, path in enumerate(json_path_list)]
     
     with multiprocessing.Pool() as pool:
         results = list(tqdm(pool.imap(_process_frame_worker, tasks), total=len(tasks)))
@@ -215,7 +234,7 @@ if __name__ == '__main__':
 
     parser = argparse.ArgumentParser(description='Visualize radar detections and tracking results')
 
-    parser.add_argument('--json-dir', type=str, default='./raw_data/172.21.213.76_MSF_TRK_20251016_110_trackOut_export', help='Directory containing JSON data files')
+    parser.add_argument('--json-dir', type=str, default='./raw_data/172.21.213.76_MSF_TRK_20251016_105903_export', help='Directory containing JSON data files')
     parser.add_argument('--internel-trk', action='store_true', default=False, help='Use internal tracking data for rendering')
     parser.add_argument('--single-frame', action='store_true', default=False, help='Run single-frame analysis')
     parser.add_argument('--data-idx', type=int, default=292, help='Frame index to render')
@@ -223,7 +242,15 @@ if __name__ == '__main__':
     parser.add_argument('--img-save-path', type=str, default='./results/images', help='Directory to save single-frame images')
     parser.add_argument('--gif-save-path', type=str, default='./results/gifs', help='Directory to save multi-frame GIFs')
 
+    parser.add_argument('--show-label', type=bool, default=True, help='Show track label on the figure')
+    parser.add_argument('--label-file-path', type=str, default='./labels/172.21.213.76_labels/172.21.213.76车辆类型统计.xlsx', help='Label file path')
+    parser.add_argument('--label-sheet-name', type=str, default='Sheet2', help='Label sheet name')
+
     args = parser.parse_args()
+
+    label_df = pd.read_excel(args.label_file_path, sheet_name=args.label_sheet_name)[['帧号', 'ID', '类型']].dropna(ignore_index=True)
+    if args.internel_trk:
+        args.show_label = False
 
     if args.single_frame:
         json_path_list = glob.glob(osp.join(args.json_dir, '*.json'))
@@ -236,6 +263,8 @@ if __name__ == '__main__':
                 data=data,
                 data_idx=args.data_idx,
                 internel_trk=args.internel_trk,
+                show_label=args.show_label,
+                label_df=label_df,
                 return_fig=False,
                 save=args.save_img,
                 save_path=osp.join(args.img_save_path, args.json_dir.split('/')[-1], f'frame_{args.data_idx+1}.png')
@@ -247,5 +276,7 @@ if __name__ == '__main__':
         multi_frame_analysis(
             json_dir=args.json_dir,
             internel_trk=args.internel_trk,
+            show_label=args.show_label,
+            label_df=label_df,
             save_path=osp.join(args.gif_save_path, args.json_dir.split('/')[-1] + '.gif')
         )

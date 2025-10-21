@@ -239,7 +239,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Visualize radar detections and tracking results')
 
     # parser.add_argument('--json-dir', type=str, default='./raw_data/172.21.213.76_MSF_TRK_20251020_100343_export', help='Directory containing JSON data files')
-    parser.add_argument('--json-dir', type=str, default='./raw_data/20251020_112400_TRV8-2-D2D3251100008_MSF_TRK_IPis192.168.1.33_192.168.1.33@3077_export', help='Directory containing JSON data files')
+    parser.add_argument('--json-dir', type=str, default='./raw_data/172.21.213.76_MSF_TRK_20251020_094821_export', help='Directory containing JSON data files')
+    # parser.add_argument('--json-dir', type=str, default='./raw_data/20251020_112400_TRV8-2-D2D3251100008_MSF_TRK_IPis192.168.1.33_192.168.1.33@3077_export', help='Directory containing JSON data files')
+
     parser.add_argument('--internel-trk', action='store_true', default=False, help='Use internal tracking data for rendering')
     parser.add_argument('--single-frame', action='store_true', default=False, help='Run single-frame analysis')
     parser.add_argument('--data-idx', type=int, default=219, help='Frame index to render')
@@ -247,8 +249,12 @@ if __name__ == '__main__':
     parser.add_argument('--img-save-path', type=str, default='./results/images', help='Directory to save single-frame images')
     parser.add_argument('--gif-save-path', type=str, default='./results/gifs', help='Directory to save multi-frame GIFs')
 
-    parser.add_argument('--show-label', type=bool, default=False, help='Show track label on the figure')
-    parser.add_argument('--label-file-path', type=str, default='./labels/172.21.213.76_labels/172.21.213.76车辆类型统计.xlsx', help='Label file path')
+    parser.add_argument('--show-label', type=bool, default=True, help='Show track label on the figure')
+
+    # parser.add_argument('--label-file-path', type=str, default='./labels/172.21.213.76_labels/172.21.213.76车辆类型统计.xlsx', help='Label file path')
+    # parser.add_argument('--label-sheet-name', type=str, default='Sheet3', help='Label sheet name')
+
+    parser.add_argument('--label-file-path', type=str, default='./labels/192.168.1.33_labels/20251021（172.21.213.76）亦庄车辆类型统计.xlsx', help='Label file path')
     parser.add_argument('--label-sheet-name', type=str, default='Sheet3', help='Label sheet name')
 
     args = parser.parse_args()

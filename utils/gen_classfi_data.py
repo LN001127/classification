@@ -6,7 +6,13 @@ import numpy as np
 import pandas as pd
 from catboost import CatBoostClassifier
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, balanced_accuracy_score
+from sklearn.utils.class_weight import compute_class_weight
+from imblearn.over_sampling import SMOTE
+from imblearn.combine import SMOTETomek
+from collections import Counter
+import matplotlib.pyplot as plt
+import seaborn as sns
 from tqdm import tqdm
 
 
@@ -195,24 +201,34 @@ def extract_features_from_window(window_data, window_size=8):
 
 
 def load_track_data(data_path_pattern):
-    pair_data_dict_list = glob.glob(data_path_pattern)
-    trk_obj_list = []
+    pair_data_dict_list = sorted(glob.glob(data_path_pattern))
+    train_obj_list = []
+    test_obj_list = []
 
-    for pair_data_dict_path in pair_data_dict_list:
+    for idx, pair_data_dict_path in enumerate(pair_data_dict_list):
         pair_data_dict = pickle.load(open(pair_data_dict_path, 'rb'))
+        current_obj_list = []
 
         for trk_id, trk_data in tqdm(pair_data_dict.items(), desc=f'Loading {osp.basename(pair_data_dict_path)}'):
             trk_category = trk_data['category']
             trk_data = trk_data['trk']
 
-            trk_obj_list.append({
+            current_obj_list.append({
                 'trk_category': trk_category,
                 'trk_data': trk_data
             })
 
-    print(f'Loaded {len(trk_obj_list)} target objects')
+        if idx != 1:
+            train_obj_list.extend(current_obj_list)
+            print(f'Added {len(current_obj_list)} objects to training set from file {idx+1}')
+        else:
+            test_obj_list.extend(current_obj_list)
+            print(f'Added {len(current_obj_list)} objects to test set from file {idx+1}')
 
-    return trk_obj_list
+    print(f'Total training objects: {len(train_obj_list)}')
+    print(f'Total test objects: {len(test_obj_list)}')
+
+    return train_obj_list, test_obj_list
 
 
 def generate_windowed_features(trk_obj_list, window_size=8):
@@ -246,49 +262,172 @@ def generate_windowed_features(trk_obj_list, window_size=8):
     return feature_list, label_list
 
 
-def train_classifier(features, labels, test_size=0.2, random_state=42):
-    df = pd.DataFrame(features)
-    labels = np.array(labels)
+def analyze_class_distribution(labels, title="Class Distribution"):
+    """分析并可视化类别分布"""
+    label_counts = Counter(labels)
+    print(f'\n{title}:')
     
-    print(f'Feature matrix shape: {df.shape}')
-    unique_labels, label_counts = np.unique(labels, return_counts=True)
-    print(f'Label distribution: {dict(zip(unique_labels, label_counts))}')
+    total_samples = len(labels)
+    for label, count in sorted(label_counts.items()):
+        percentage = (count / total_samples) * 100
+        print(f'  类别 {label}: {count} 样本 ({percentage:.2f}%)')
     
-    X_train, X_test, y_train, y_test = train_test_split(
-        df, labels, test_size=test_size, random_state=random_state, stratify=labels
+    # 计算不均衡比率
+    max_count = max(label_counts.values())
+    min_count = min(label_counts.values())
+    imbalance_ratio = max_count / min_count
+    print(f'不均衡比率: {imbalance_ratio:.2f}:1 (最多类/最少类)')
+    
+    return label_counts
+
+def calculate_class_weights(y_train):
+    """计算类别权重"""
+    unique_classes = np.unique(y_train)
+    class_weights = compute_class_weight(
+        class_weight='balanced',
+        classes=unique_classes,
+        y=y_train
+    )
+    class_weight_dict = dict(zip(unique_classes, class_weights))
+    
+    print('\n计算得到的类别权重:')
+    for class_label, weight in sorted(class_weight_dict.items()):
+        print(f'  类别 {class_label}: {weight:.4f}')
+    
+    return class_weight_dict
+
+def apply_smote_sampling(X_train, y_train, strategy='auto', random_state=219):
+    """使用SMOTE进行数据增强"""
+    print('\n应用SMOTE数据增强...')
+    print(f'SMOTE前样本分布: {Counter(y_train)}')
+    
+    # 使用SMOTETomek组合方法，既过采样又清理边界样本
+    smote_tomek = SMOTETomek(
+        smote=SMOTE(sampling_strategy=strategy, random_state=random_state),
+        random_state=random_state
     )
     
-    print('Starting CatBoost classifier training...')
-    model = CatBoostClassifier(
-        iterations=2000,
-        depth=6,
-        learning_rate=0.1,
-        loss_function='MultiClass',
-        random_seed=random_state,
-        verbose=100
+    X_resampled, y_resampled = smote_tomek.fit_resample(X_train, y_train)
+    
+    print(f'SMOTE后样本分布: {Counter(y_resampled)}')
+    print(f'总样本数从 {len(y_train)} 增加到 {len(y_resampled)}')
+    
+    return X_resampled, y_resampled
+
+def train_classifier(train_features, train_labels, test_features, test_labels, 
+                    use_class_weights=True, use_smote=True, random_state=219):
+    X_train = pd.DataFrame(train_features)
+    y_train = np.array(train_labels)
+    X_test = pd.DataFrame(test_features)
+    y_test = np.array(test_labels)
+    
+    print(f'Training feature matrix shape: {X_train.shape}')
+    print(f'Test feature matrix shape: {X_test.shape}')
+    
+    # 分析原始类别分布
+    train_dist = analyze_class_distribution(y_train, "训练集原始类别分布")
+    test_dist = analyze_class_distribution(y_test, "测试集类别分布")
+    
+    # 应用SMOTE数据增强
+    if use_smote:
+        X_train_resampled, y_train_resampled = apply_smote_sampling(X_train, y_train, random_state=random_state)
+        analyze_class_distribution(y_train_resampled, "SMOTE后训练集类别分布")
+    else:
+        X_train_resampled, y_train_resampled = X_train, y_train
+    
+    # 设置CatBoost参数
+    catboost_params = {
+        'iterations': 1500,  # 增加迭代次数
+        'depth': 8,          # 增加树深度
+        'learning_rate': 0.05,  # 降低学习率
+        'loss_function': 'MultiClass',
+        'random_seed': random_state,
+        'verbose': 100,
+        'early_stopping_rounds': 100,  # 早停
+        'thread_count': -1,    # 使用所有CPU核心
+    }
+    
+    # 处理类别不均衡的参数
+    if use_class_weights:
+        # 使用CatBoost内置的自动类别权重平衡
+        catboost_params['auto_class_weights'] = 'Balanced'
+        print('\n使用CatBoost自动类别权重平衡')
+    
+    print('\nCatBoost分类器参数:')
+    for key, value in catboost_params.items():
+        print(f'  {key}: {value}')
+    
+    print('\n开始CatBoost分类器训练...')
+    model = CatBoostClassifier(**catboost_params)
+    
+    # 训练模型
+    model.fit(
+        X_train_resampled, 
+        y_train_resampled, 
+        eval_set=(X_test, y_test), 
+        use_best_model=True
     )
     
-    model.fit(X_train, y_train, eval_set=(X_test, y_test), use_best_model=True)
-    
-    return model, X_train, X_test, y_train, y_test
+    return model, X_train_resampled, X_test, y_train_resampled, y_test
 
 
 def evaluate_model(model, X_train, X_test, y_train, y_test):
+    """增强的模型评估函数，特别针对不均衡数据"""
     y_pred_train = model.predict(X_train)
     y_pred_test = model.predict(X_test)
     
+    # 基本准确率指标
     train_accuracy = accuracy_score(y_train, y_pred_train)
     test_accuracy = accuracy_score(y_test, y_pred_test)
     
-    print(f'Training accuracy: {train_accuracy:.4f}')
-    print(f'Testing accuracy: {test_accuracy:.4f}')
+    # 平衡准确率（对不均衡数据更有意义）
+    train_balanced_accuracy = balanced_accuracy_score(y_train, y_pred_train)
+    test_balanced_accuracy = balanced_accuracy_score(y_test, y_pred_test)
     
-    print('\nClassification report:')
-    print(classification_report(y_test, y_pred_test))
+    print('\n=== 模型性能评估 ===')
+    print(f'训练集准确率: {train_accuracy:.4f}')
+    print(f'测试集准确率: {test_accuracy:.4f}')
+    print(f'训练集平衡准确率: {train_balanced_accuracy:.4f}')
+    print(f'测试集平衡准确率: {test_balanced_accuracy:.4f}')
     
-    print('\nConfusion matrix:')
-    print(confusion_matrix(y_test, y_pred_test))
+    print('\n=== 详细分类报告 ===')
+    print(classification_report(y_test, y_pred_test, digits=4))
     
+    print('\n=== 混淆矩阵 ===')
+    cm = confusion_matrix(y_test, y_pred_test)
+    print(cm)
+    
+    # 可视化混淆矩阵
+    plt.figure(figsize=(10, 8))
+    unique_labels = sorted(np.unique(y_test))
+    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
+                xticklabels=unique_labels, yticklabels=unique_labels)
+    plt.title('混淆矩阵')
+    plt.xlabel('预测类别')
+    plt.ylabel('真实类别')
+    plt.tight_layout()
+    plt.savefig('./results/confusion_matrix.png', dpi=300, bbox_inches='tight')
+    plt.close()
+    
+    # 按类别分析性能
+    print('\n=== 各类别详细性能 ===')
+    from sklearn.metrics import precision_recall_fscore_support
+    precision, recall, f1, support = precision_recall_fscore_support(y_test, y_pred_test)
+    
+    performance_df = pd.DataFrame({
+        '类别': unique_labels,
+        '精确率': precision,
+        '召回率': recall,
+        'F1分数': f1,
+        '测试样本数': support
+    })
+    
+    print(performance_df.round(4))
+    
+    # 保存性能报告
+    performance_df.to_csv('./results/class_performance.csv', index=False, encoding='utf-8-sig')
+    
+    # 特征重要性分析
     feature_importance = model.get_feature_importance()
     feature_names = X_train.columns
     importance_df = pd.DataFrame({
@@ -296,20 +435,38 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
         'importance': feature_importance
     }).sort_values('importance', ascending=False)
     
-    print('\nFeature importance (Top 15):')
+    print('\n=== 特征重要性 (前15个) ===')
     print(importance_df.head(15))
     
-    return importance_df
+    # 保存特征重要性
+    importance_df.to_csv('./results/feature_importance.csv', index=False, encoding='utf-8-sig')
+    
+    # 绘制特征重要性图
+    plt.figure(figsize=(12, 8))
+    top_features = importance_df.head(20)
+    plt.barh(range(len(top_features)), top_features['importance'])
+    plt.yticks(range(len(top_features)), top_features['feature'])
+    plt.xlabel('特征重要性')
+    plt.title('前20个最重要特征')
+    plt.tight_layout()
+    plt.savefig('./results/feature_importance.png', dpi=300, bbox_inches='tight')
+    plt.close()
+    
+    return importance_df, performance_df
 
 
-def main(data_path_pattern='./data/pair_data/172.21.213.76_MSF_TRK_20251016_*_export-pair_data_dict.pkl', 
-         window_size=8, test_size=0.4, random_state=219):
+def main(data_path_pattern='./data/pair_data/172.21.213.76_MSF_TRK_20251020_*_export-pair_data_dict.pkl', 
+         window_size=8, random_state=219):
     
-    trk_obj_list = load_track_data(data_path_pattern)
+    train_obj_list, test_obj_list = load_track_data(data_path_pattern)
     
-    feature_list, label_list = generate_windowed_features(trk_obj_list, window_size)
+    print('Generating features for training set...')
+    train_features, train_labels = generate_windowed_features(train_obj_list, window_size)
     
-    model, X_train, X_test, y_train, y_test = train_classifier(feature_list, label_list, test_size, random_state)
+    print('Generating features for test set...')
+    test_features, test_labels = generate_windowed_features(test_obj_list, window_size)
+    
+    model, X_train, X_test, y_train, y_test = train_classifier(train_features, train_labels, test_features, test_labels, random_state)
     
     importance_df = evaluate_model(model, X_train, X_test, y_train, y_test)
     

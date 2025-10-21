@@ -5,18 +5,20 @@ from tqdm import tqdm
 
 
 if __name__ == '__main__':
-    data_sheet_dict = {'095938': 'Sheet1', '105903': 'Sheet2', '110515': 'Sheet3'}
+    data_sheet_dict = {'093523': 'Sheet1', '094125': 'Sheet2', '094821': 'Sheet3'}
     data_sheet_key_list = list(data_sheet_dict.keys())
 
-    data_idx = 2
+    data_idx = 1
 
-    label_xlsx_path = './labels/172.21.213.76_labels/172.21.213.76车辆类型统计.xlsx'
+    # label_xlsx_path = './labels/172.21.213.76_labels/172.21.213.76车辆类型统计.xlsx'
+    label_xlsx_path = './labels/192.168.1.33_labels/20251021（172.21.213.76）亦庄车辆类型统计.xlsx'
     label_df = pd.read_excel(
         label_xlsx_path, 
         sheet_name=data_sheet_dict[data_sheet_key_list[data_idx]]
     )[['帧号', 'ID', '类型']].dropna(ignore_index=True)
 
-    data_path = f'./data/preprocessed_data/172.21.213.76_MSF_TRK_20251016_{data_sheet_key_list[data_idx]}_export-data_dict.pkl'
+    # data_path = f'./data/preprocessed_data/172.21.213.76_MSF_TRK_20251016_{data_sheet_key_list[data_idx]}_export-data_dict.pkl'
+    data_path = f'./data/preprocessed_data/172.21.213.76_MSF_TRK_20251020_{data_sheet_key_list[data_idx]}_export-data_dict.pkl'
     preprocessed_data_dict = pickle.load(open(data_path, 'rb'))
 
     frame_number_list = list(preprocessed_data_dict.keys())
@@ -44,16 +46,16 @@ if __name__ == '__main__':
     trk_df_dict = {int(trk_id): trk_df for trk_id, trk_df in trk_df.groupby('trackId')}
 
 
-    # label_ids = set(pd.to_numeric(label_df['ID'], errors='coerce').dropna().astype(int))
-    # trk_ids = set(trk_df_dict.keys())
+    label_ids = set(pd.to_numeric(label_df['ID'], errors='coerce').dropna().astype(int))
+    trk_ids = set(trk_df_dict.keys())
 
-    # common_ids = sorted(label_ids & trk_ids)
-    # label_only_ids = sorted(label_ids - trk_ids)
-    # trk_only_ids = sorted(trk_ids - label_ids)
+    common_ids = sorted(label_ids & trk_ids)
+    label_only_ids = sorted(label_ids - trk_ids)
+    trk_only_ids = sorted(trk_ids - label_ids)
 
-    # print(f'存在于label_df和trk_df_dict的trackId: \n{common_ids}\n')
-    # print(f'存在于label_df但不存在于trk_df_dict的trackId: \n{label_only_ids}\n')
-    # print(f'存在于trk_df_dict但不存在于label_df的trackId: \n{trk_only_ids}\n')
+    print(f'存在于label_df和trk_df_dict的trackId: \n{common_ids}\n')
+    print(f'存在于label_df但不存在于trk_df_dict的trackId: \n{label_only_ids}\n')
+    print(f'存在于trk_df_dict但不存在于label_df的trackId: \n{trk_only_ids}\n')
     
 
     pair_data_dict = dict()
@@ -80,5 +82,5 @@ if __name__ == '__main__':
 
         # print(f'Track ID {trk_id} category: {trk_category}')
 
-    with open(f'./data/pair_data/172.21.213.76_MSF_TRK_20251016_{data_sheet_key_list[data_idx]}_export-pair_data_dict.pkl', 'wb') as f:
+    with open(f'./data/pair_data/172.21.213.76_MSF_TRK_20251020_{data_sheet_key_list[data_idx]}_export-pair_data_dict.pkl', 'wb') as f:
         pickle.dump(pair_data_dict, f)

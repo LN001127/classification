@@ -11,10 +11,12 @@ SONG_BOLD_FONT = fm.FontProperties(fname=FONT_PATH, weight='bold', size=12)
 
 
 if __name__ == '__main__':
-    sheet_name_dict = {'Sheet1': '20251016_095938', 'Sheet2': '20251016_105903', 'Sheet3': '20251016_110515', 'All Sheets': 'All Sheets'}
+    # sheet_name_dict = {'Sheet1': '20251016_095938', 'Sheet2': '20251016_105903', 'Sheet3': '20251016_110515', 'All Sheets': 'All Sheets'}
+    sheet_name_dict = {'Sheet1': '20251020_093523', 'Sheet2': '20251020_094125', 'Sheet3': '20251020_094821', 'All Sheets': 'All Sheets'}
     type_dict = {1: '小车', 2: '中车', 3: '大车', 4: '摩托车', 5: '自行车', 6: '宽大目标', 7: '行人', 8: '未知目标', 9: '电动车'}
 
-    label_xlsx_path = './labels/172.21.213.76_labels/172.21.213.76车辆类型统计.xlsx'
+    # label_xlsx_path = './labels/172.21.213.76_labels/172.21.213.76车辆类型统计.xlsx'
+    label_xlsx_path = './labels/192.168.1.33_labels/20251021（172.21.213.76）亦庄车辆类型统计.xlsx'
 
     df_sheet_1 = pd.read_excel(label_xlsx_path, sheet_name='Sheet1')[['帧号', 'ID', '类型']].dropna(ignore_index=True)
     df_sheet_2 = pd.read_excel(label_xlsx_path, sheet_name='Sheet2')[['帧号', 'ID', '类型']].dropna(ignore_index=True)

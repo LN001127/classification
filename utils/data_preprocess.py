@@ -63,7 +63,7 @@ def single_frame_preprocess(data: dict):
 
 
 if __name__ == '__main__':
-    json_dir = './raw_data/172.21.213.76_MSF_TRK_20251016_110515_export'
+    json_dir = './raw_data/20251020_112400_TRV8-2-D2D3251100008_MSF_TRK_IPis192.168.1.33_192.168.1.33@3077_export'
     save_path = osp.join('./data/preprocessed_data', json_dir.split('/')[-1] + '-data_dict.pkl')
 
     json_path_list = glob.glob(osp.join(json_dir, '*.json'))
@@ -75,8 +75,12 @@ if __name__ == '__main__':
             print(f'Warning: Could not decode JSON from {json_path}. Skipping.')
             continue
 
-        frame_number, frame_data = single_frame_preprocess(data)
-        data_dict[frame_number] = frame_data
+        try:
+            frame_number, frame_data = single_frame_preprocess(data)
+            data_dict[frame_number] = frame_data
+        except Exception as e:
+            print(f'Warning: Could not preprocess data from {json_path}. Skipping.')
+            continue
 
     with open(save_path, 'wb') as f:
         pickle.dump(data_dict, f)

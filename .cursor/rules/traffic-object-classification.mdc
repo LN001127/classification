@@ -1,0 +1,5 @@
+---
+alwaysApply: true
+---
+
+本工程由 python 脚本构成, 如果你需要运行某一个 .py 文件, 请确保已经启动了名称为 ml 的 conda 虚拟环境, 即你首先得 "conda activate ml"

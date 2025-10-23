@@ -17,8 +17,32 @@ import yaml
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, balanced_accuracy_score
 import warnings
 from sklearn.exceptions import UndefinedMetricWarning
+import multiprocessing
+from datetime import datetime
+from pathlib import Path
+import sys
+import re
 
 from colorama import init, Fore, Style
+
+
+class Logger(object):
+    def __init__(self, filename='default.log', stream=sys.stdout):
+        self.terminal = stream
+        self.log = open(filename, 'w', encoding='utf-8')
+        self.ansi_escape = re.compile(r'\x1b\[[0-9;]*m')
+
+    def write(self, message):
+        self.terminal.write(message)
+        cleaned_message = self.ansi_escape.sub('', message)
+        self.log.write(cleaned_message)
+
+    def flush(self):
+        self.terminal.flush()
+        self.log.flush()
+
+    def __getattr__(self, attr):
+        return getattr(self.terminal, attr)
 
 
 # Suppress the UndefinedMetricWarning
@@ -28,9 +52,21 @@ init(autoreset=True)
 
 TQDM_BAR_FORMAT = f'{{l_bar}}{Fore.CYAN}{{bar}}{Style.RESET_ALL}{{r_bar}}'
 
+# CLASS_MAPPING = {
+#     0: 'Non-Motor Vehicle',
+#     1: 'Motor Vehicle'
+# }
+
 CLASS_MAPPING = {
-    0: 'Non-Motor Vehicle',
-    1: 'Motor Vehicle'
+    1: 'Small Car',
+    2: 'Medium Car',
+    3: 'Large Car',
+    4: 'Motorcycle',
+    5: 'Bicycle',
+    6: 'Wide Large Target',
+    7: 'Pedestrian',
+    8: 'Unknown Target',
+    9: 'Electric Vehicle',
 }
 
 TRK_FEATURE_LIST = [
@@ -512,34 +548,52 @@ def load_track_data(data_path_pattern, stratified_split=True):
     return train_obj_list, test_obj_list
 
 
+def process_object_windows(args):
+    obj, window_size = args
+    feature_list = list()
+    label_list = list()
+    trk_data = obj['trk_data']
+    category = obj['trk_category']
+
+    frame_numbers = sorted(trk_data.keys())
+
+    if len(frame_numbers) < window_size + 5:
+        return feature_list, label_list
+
+    for i in range(len(frame_numbers) - window_size + 1):
+        window_frames = frame_numbers[i:i + window_size]
+        window_data = {frame: trk_data[frame] for frame in window_frames}
+
+        features = extract_features_from_window(window_data, window_size)
+        if features is not None:
+            feature_list.append(features)
+            label_list.append(category)
+
+    return feature_list, label_list
+
+
 def generate_windowed_features(trk_obj_list, window_size=8):
     feature_list = list()
     label_list = list()
-    window_count = 0
 
-    for obj_idx, obj in enumerate(tqdm(trk_obj_list,
-                                       desc=Fore.CYAN + 'Processing objects',
-                                       bar_format=TQDM_BAR_FORMAT)):
-        trk_data = obj['trk_data']
-        category = obj['trk_category']
+    args_list = [(obj, window_size) for obj in trk_obj_list]
 
-        frame_numbers = sorted(trk_data.keys())
+    with multiprocessing.Pool() as pool:
+        with tqdm(total=len(args_list),
+                  desc=Fore.CYAN + 'Processing objects',
+                  bar_format=TQDM_BAR_FORMAT) as pbar:
+            for features, labels in pool.imap_unordered(process_object_windows, args_list):
+                feature_list.extend(features)
+                label_list.extend(labels)
+                pbar.update(1)
 
-        if len(frame_numbers) < window_size:
-            continue
+    window_count = len(feature_list)
+    print(f'Successfully extracted {window_count} window samples with features')
+    if trk_obj_list:
+        print(f'Average samples per target: {window_count/len(trk_obj_list):.1f} samples')
+    else:
+        print('Average samples per target: 0.0 samples')
 
-        for i in range(len(frame_numbers) - window_size + 1):
-            window_frames = frame_numbers[i:i+window_size]
-            window_data = {frame: trk_data[frame] for frame in window_frames}
-
-            features = extract_features_from_window(window_data, window_size)
-            if features is not None:
-                feature_list.append(features)
-                label_list.append(category)
-                window_count += 1
-
-    print(f'Successfully extracted {len(feature_list)} window samples with features')
-    print(f'Average samples per target: {window_count/len(trk_obj_list):.1f} samples')
 
     return feature_list, label_list
 
@@ -602,6 +656,7 @@ def apply_smote_sampling(X_train, y_train, strategy='auto', random_state=219):
 
 
 def train_classifier(train_features, train_labels, test_features, test_labels,
+                     output_dir,
                      use_class_weights=True, use_smote=True, use_gpu=True, random_state=219):
     X_train = pd.DataFrame(train_features)
     y_train = np.array(train_labels)
@@ -645,6 +700,10 @@ def train_classifier(train_features, train_labels, test_features, test_labels,
         catboost_params['task_type'] = 'CPU'
         catboost_params.pop('devices', None)
         catboost_params['thread_count'] = -1
+    
+    train_dir = osp.join(output_dir, 'catboost_infos')
+    os.makedirs(train_dir, exist_ok=True)
+    catboost_params['train_dir'] = str(train_dir)
 
     if use_class_weights:
         if catboost_params.get('auto_class_weights') != 'Balanced':
@@ -658,6 +717,10 @@ def train_classifier(train_features, train_labels, test_features, test_labels,
     print(Fore.MAGENTA + '\nCatBoost classifier parameters:')
     for key, value in catboost_params.items():
         print(Fore.MAGENTA + f'  {key}: {value}')
+
+    with open(output_dir / 'cat_config.yaml', 'w') as f:
+        yaml.dump(catboost_params, f, default_flow_style=False)
+    print('\n' + Fore.GREEN + f'Saved model configuration to {output_dir / "cat_config.yaml"}' + Style.RESET_ALL)
 
     print('\n' + '=' * 80)
     print(Fore.LIGHTCYAN_EX + '[Starting CatBoost classifier training]')
@@ -673,7 +736,7 @@ def train_classifier(train_features, train_labels, test_features, test_labels,
     return model, X_train_resampled, X_test, y_train_resampled, y_test
 
 
-def evaluate_model(model, X_train, X_test, y_train, y_test):
+def evaluate_model(model, X_train, X_test, y_train, y_test, output_dir):
     y_pred_train = model.predict(X_train)
     y_pred_test = model.predict(X_test)
 
@@ -689,34 +752,35 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
     print(f'Training balanced accuracy: {train_balanced_accuracy:.4f}')
     print(f'Test balanced accuracy: {test_balanced_accuracy:.4f}')
 
+    all_labels_numeric = sorted(np.unique(np.concatenate([y_test, y_pred_test.flatten()])))
+    all_labels_text = [CLASS_MAPPING.get(label, f'Unknown_{label}') for label in all_labels_numeric]
+
     print('\n=== Classification Report ===')
-    print(classification_report(y_test, y_pred_test, digits=4))
+    print(classification_report(y_test, y_pred_test, labels=all_labels_numeric, target_names=all_labels_text, digits=4, zero_division=0))
 
     print('\n=== Confusion Matrix ===')
-    cm = confusion_matrix(y_test, y_pred_test)
+    cm = confusion_matrix(y_test, y_pred_test, labels=all_labels_numeric)
     print(cm)
 
     plt.figure(figsize=(10, 8))
-    unique_test_labels = sorted(np.unique(y_test))
     sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
-                xticklabels=unique_test_labels, yticklabels=unique_test_labels)
+                xticklabels=all_labels_text, yticklabels=all_labels_text)
     plt.title('Confusion Matrix')
     plt.xlabel('Predicted Class')
     plt.ylabel('True Class')
     plt.tight_layout()
-    plt.savefig('./results/confusion_matrix.png', dpi=300, bbox_inches='tight')
+    plt.savefig(output_dir / 'confusion_matrix.png', dpi=300, bbox_inches='tight')
     plt.close()
 
     print('\n=== Per-Class Performance ===')
     from sklearn.metrics import precision_recall_fscore_support
 
-    all_labels = sorted(np.unique(np.concatenate([y_test, y_pred_test.flatten()])))
     precision, recall, f1, support = precision_recall_fscore_support(
-        y_test, y_pred_test, labels=all_labels, zero_division=0
+        y_test, y_pred_test, labels=all_labels_numeric, zero_division=0
     )
 
     performance_df = pd.DataFrame({
-        'Class': all_labels,
+        'Class': all_labels_text,
         'Precision': precision,
         'Recall': recall,
         'F1_Score': f1,
@@ -725,7 +789,7 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
 
     print(performance_df.round(4))
 
-    performance_df.to_csv('./results/class_performance.csv', index=False, encoding='utf-8-sig')
+    performance_df.to_csv(output_dir / 'class_performance.csv', index=False, encoding='utf-8-sig')
 
     feature_importance = model.get_feature_importance()
     feature_names = X_train.columns
@@ -737,7 +801,7 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
     print('\n=== Feature Importance (Top 15) ===')
     print(importance_df.head(15))
 
-    importance_df.to_csv('./results/feature_importance.csv', index=False, encoding='utf-8-sig')
+    importance_df.to_csv(output_dir / 'feature_importance.csv', index=False, encoding='utf-8-sig')
 
     plt.figure(figsize=(12, 8))
     top_features = importance_df.head(20)
@@ -746,13 +810,13 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
     plt.xlabel('Feature Importance')
     plt.title('Top 20 Most Important Features')
     plt.tight_layout()
-    plt.savefig('./results/feature_importance.png', dpi=300, bbox_inches='tight')
+    plt.savefig(output_dir / 'feature_importance.png', dpi=300, bbox_inches='tight')
     plt.close()
 
     return importance_df, performance_df
 
 
-def compare_methods(train_features, train_labels, test_features, test_labels, use_gpu=True, random_state=219):
+def compare_methods(train_features, train_labels, test_features, test_labels, output_dir, use_gpu=True, random_state=219):
     results = {}
 
     print('\n' + '='*60)
@@ -762,9 +826,11 @@ def compare_methods(train_features, train_labels, test_features, test_labels, us
     print('\n[Method 1: Baseline (No special handling)]')
     model1, X_train1, X_test1, y_train1, y_test1 = train_classifier(
         train_features, train_labels, test_features, test_labels,
+        output_dir=output_dir / 'baseline',
         use_class_weights=False, use_smote=False, use_gpu=use_gpu, random_state=random_state
     )
-    importance_df1, performance_df1 = evaluate_model(model1, X_train1, X_test1, y_train1, y_test1)
+    (output_dir / 'baseline').mkdir(parents=True, exist_ok=True)
+    importance_df1, performance_df1 = evaluate_model(model1, X_train1, X_test1, y_train1, y_test1, output_dir / 'baseline')
     results['Baseline'] = {
         'model': model1,
         'performance': performance_df1,
@@ -775,9 +841,11 @@ def compare_methods(train_features, train_labels, test_features, test_labels, us
     print('[Method 2: CatBoost Auto Class Weights Only]')
     model2, X_train2, X_test2, y_train2, y_test2 = train_classifier(
         train_features, train_labels, test_features, test_labels,
+        output_dir=output_dir / 'class_weights',
         use_class_weights=True, use_smote=False, use_gpu=use_gpu, random_state=random_state
     )
-    importance_df2, performance_df2 = evaluate_model(model2, X_train2, X_test2, y_train2, y_test2)
+    (output_dir / 'class_weights').mkdir(parents=True, exist_ok=True)
+    importance_df2, performance_df2 = evaluate_model(model2, X_train2, X_test2, y_train2, y_test2, output_dir / 'class_weights')
     results['Class_Weights'] = {
         'model': model2,
         'performance': performance_df2,
@@ -788,9 +856,11 @@ def compare_methods(train_features, train_labels, test_features, test_labels, us
     print('[Method 3: SMOTE Augmentation Only]')
     model3, X_train3, X_test3, y_train3, y_test3 = train_classifier(
         train_features, train_labels, test_features, test_labels,
+        output_dir=output_dir / 'smote',
         use_class_weights=False, use_smote=True, use_gpu=use_gpu, random_state=random_state
     )
-    importance_df3, performance_df3 = evaluate_model(model3, X_train3, X_test3, y_train3, y_test3)
+    (output_dir / 'smote').mkdir(parents=True, exist_ok=True)
+    importance_df3, performance_df3 = evaluate_model(model3, X_train3, X_test3, y_train3, y_test3, output_dir / 'smote')
     results['SMOTE'] = {
         'model': model3,
         'performance': performance_df3,
@@ -801,9 +871,11 @@ def compare_methods(train_features, train_labels, test_features, test_labels, us
     print('[Method 4: Combined (SMOTE + Class Weights)]')
     model4, X_train4, X_test4, y_train4, y_test4 = train_classifier(
         train_features, train_labels, test_features, test_labels,
+        output_dir=output_dir / 'combined',
         use_class_weights=True, use_smote=True, use_gpu=use_gpu, random_state=random_state
     )
-    importance_df4, performance_df4 = evaluate_model(model4, X_train4, X_test4, y_train4, y_test4)
+    (output_dir / 'combined').mkdir(parents=True, exist_ok=True)
+    importance_df4, performance_df4 = evaluate_model(model4, X_train4, X_test4, y_train4, y_test4, output_dir / 'combined')
     results['Combined'] = {
         'model': model4,
         'performance': performance_df4,
@@ -828,7 +900,7 @@ def compare_methods(train_features, train_labels, test_features, test_labels, us
     return results, best_method
 
 def main(data_path_pattern='./data/pair_data/172.21.213.76_MSF_TRK_20251020_*_export-pair_data_dict.pkl',
-         window_size=4, random_state=219, compare_all_methods=True, use_stratified_split=True, use_gpu=True):
+         output_dir=None, window_size=20, random_state=219, compare_all_methods=True, use_stratified_split=True, use_gpu=True):
 
     print('[Loading track data]')
     train_obj_list, test_obj_list = load_track_data(data_path_pattern, stratified_split=use_stratified_split)
@@ -843,46 +915,61 @@ def main(data_path_pattern='./data/pair_data/172.21.213.76_MSF_TRK_20251020_*_ex
 
     if compare_all_methods:
         results, best_method = compare_methods(train_features, train_labels, test_features, test_labels,
-                                              use_gpu=use_gpu, random_state=random_state)
+                                              output_dir=output_dir, use_gpu=use_gpu, random_state=random_state)
         return results, best_method, '!!!'
     else:
         print('[Using recommended combined method (SMOTE + Class Weights)]')
         model, X_train, X_test, y_train, y_test = train_classifier(
             train_features, train_labels, test_features, test_labels,
+            output_dir=output_dir,
             use_class_weights=True, use_smote=True, use_gpu=use_gpu, random_state=random_state
         )
-        importance_df, performance_df = evaluate_model(model, X_train, X_test, y_train, y_test)
+        importance_df, performance_df = evaluate_model(model, X_train, X_test, y_train, y_test, output_dir=output_dir)
 
         return model, importance_df, performance_df
 
 
 if __name__ == '__main__':
-    plt.rcParams['font.sans-serif'] = ['SimHei']
-    plt.rcParams['axes.unicode_minus'] = False
 
-    print('\n' + '=' * 80)
-    print('[Class mapping]')
-    class_mapping_str = ''
-    for class_id, class_name in CLASS_MAPPING.items():
-        class_mapping_str += f'  {class_id}: {class_name};'
-    print(Fore.MAGENTA + class_mapping_str[:-1] + Style.RESET_ALL)
+    output_dir = Path('results/checkpoints') / datetime.now().strftime('%Y%m%d_%H%M%S')
+    output_dir.mkdir(parents=True, exist_ok=True)
     
+    log_file_path = output_dir / 'run.log'
+    original_stdout = sys.stdout
 
-    USE_GPU = True
-    COMPARE_ALL_METHODS = False
+    try:
+        sys.stdout = Logger(str(log_file_path), original_stdout)
+        
+        print('\n' + '=' * 80)
+        print(f'[Output directory]')
+        print(Fore.MAGENTA + f'{output_dir}' + Style.RESET_ALL)
 
-    print('\n' + '=' * 80)
-    if USE_GPU:
-        print('[Configuration] ' + Fore.GREEN + 'GPU acceleration: ENABLED' + Style.RESET_ALL)
-        print('  - Make sure you have CUDA installed and GPU-enabled CatBoost')
-        print('  - If GPU is not available, will automatically fall back to CPU')
-    else:
-        print('[Configuration] ' + Fore.RED + 'GPU acceleration: DISABLED (CPU mode)' + Style.RESET_ALL)
+        print('\n' + '=' * 80)
+        print('[Class mapping]')
+        class_mapping_str = ''
+        for class_id, class_name in CLASS_MAPPING.items():
+            class_mapping_str += f'  {class_id}: {class_name};'
+        print(Fore.MAGENTA + class_mapping_str[:-1] + Style.RESET_ALL)
 
-    print('\n' + '=' * 80)
+        USE_GPU = True
+        COMPARE_ALL_METHODS = False
 
-    model, importance_df, performance_df = main(
-        compare_all_methods=COMPARE_ALL_METHODS,
-        use_stratified_split=False,
-        use_gpu=USE_GPU
-    )
+        print('\n' + '=' * 80)
+        if USE_GPU:
+            print('[Configuration] ' + Fore.GREEN + 'GPU acceleration: ENABLED' + Style.RESET_ALL)
+            print('  - Make sure you have CUDA installed and GPU-enabled CatBoost')
+            print('  - If GPU is not available, will automatically fall back to CPU')
+        else:
+            print('[Configuration] ' + Fore.RED + 'GPU acceleration: DISABLED (CPU mode)' + Style.RESET_ALL)
+
+        print('\n' + '=' * 80)
+
+        model, importance_df, performance_df = main(
+            output_dir=output_dir,
+            compare_all_methods=COMPARE_ALL_METHODS,
+            use_stratified_split=False,
+            use_gpu=USE_GPU
+        )
+    finally:
+        sys.stdout.log.close()
+        sys.stdout = original_stdout

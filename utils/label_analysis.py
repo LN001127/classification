@@ -1,7 +1,10 @@
 import pandas as pd
 import matplotlib.pyplot as plt
+import glob
 
+import chardet
 from matplotlib import font_manager as fm
+from matplotlib import cm 
 
 
 plt.rcParams['axes.unicode_minus'] = False
@@ -11,65 +14,89 @@ SONG_BOLD_FONT = fm.FontProperties(fname=FONT_PATH, weight='bold', size=12)
 
 
 if __name__ == '__main__':
-    # sheet_name_dict = {'Sheet1': '20251016_095938', 'Sheet2': '20251016_105903', 'Sheet3': '20251016_110515', 'All Sheets': 'All Sheets'}
-    sheet_name_dict = {'Sheet1': '20251020_093523', 'Sheet2': '20251020_094125', 'Sheet3': '20251020_094821', 'All Sheets': 'All Sheets'}
-    type_dict = {1: '小车', 2: '中车', 3: '大车', 4: '摩托车', 5: '自行车', 6: '宽大目标', 7: '行人', 8: '未知目标', 9: '电动车'}
 
-    # label_xlsx_path = './labels/172.21.213.76_labels/172.21.213.76车辆类型统计.xlsx'
-    label_xlsx_path = './labels/192.168.1.33_labels/20251021（172.21.213.76）亦庄车辆类型统计.xlsx'
+    intersection = 'yizhuang'  # 'linyi'
 
-    df_sheet_1 = pd.read_excel(label_xlsx_path, sheet_name='Sheet1')[['帧号', 'ID', '类型']].dropna(ignore_index=True)
-    df_sheet_2 = pd.read_excel(label_xlsx_path, sheet_name='Sheet2')[['帧号', 'ID', '类型']].dropna(ignore_index=True)
-    df_sheet_3 = pd.read_excel(label_xlsx_path, sheet_name='Sheet3')[['帧号', 'ID', '类型']].dropna(ignore_index=True)
+    if intersection == 'yizhuang':
+        label_file_pattern = './labels/*_yizhuang/*.csv'
+        label_file_path_list = glob.glob(label_file_pattern, recursive=True)
 
-    type_counts_sheet_1 = df_sheet_1['类型'].value_counts()
-    type_counts_sheet_2 = df_sheet_2['类型'].value_counts()
-    type_counts_sheet_3 = df_sheet_3['类型'].value_counts()
-    type_counts_all = pd.concat([df_sheet_1, df_sheet_2, df_sheet_3])['类型'].value_counts()
+    elif intersection == 'linyi':
+        label_file_pattern = './labels/*_linyi/*.csv'
+        label_file_path_list = glob.glob(label_file_pattern, recursive=True)
 
-    fig, axes = plt.subplots(1, 4, figsize=(20, 5))
-    counts_list = [
-        ('Sheet1', type_counts_sheet_1),
-        ('Sheet2', type_counts_sheet_2),
-        ('Sheet3', type_counts_sheet_3),
-        ('All Sheets', type_counts_all),
-    ]
+    if not label_file_path_list:
+        raise FileNotFoundError(f'No label file found for Yi Zhuang')
 
-    default_colors = plt.rcParams['axes.prop_cycle'].by_key()['color']
+    label_df_list = list()
+    for label_file_path in label_file_path_list:
+        with open(label_file_path, 'rb') as f:
+            raw_data = f.read(20000)
+            result = chardet.detect(raw_data)
+
+        label_df = pd.read_csv(label_file_path, encoding=result['encoding'])[['帧号', 'ID', '类型']].dropna(ignore_index=True)
+        label_df_list.append(label_df)
+
+    type_dict = {1: 'Small car', 2: 'Medium car', 3: 'Large car', 4: 'Motorcycle', 5: 'Bicycle', 6: 'Wide and Large Target', 7: 'Pedestrian', 8: 'Unknown Target', 9: 'Electric Vehicle'}
+    
+    type_counts_list = list()
+    for label_df in label_df_list:
+        type_counts = label_df['类型'].value_counts()
+        type_counts_list.append(type_counts)
+    
+    type_counts_all = pd.concat(label_df_list)['类型'].value_counts()
+
+    colors = cm.get_cmap('Paired', len(type_dict)).colors 
     palette = {
-        idx + 1: default_colors[idx % len(default_colors)]
-        for idx in range(len(type_dict))
+        idx: colors[i]
+        for i, idx in enumerate(sorted(type_dict.keys()))
     }
 
-    for ax, (sheet_name, counts) in zip(axes, counts_list):
-
+    counts_list = [(label_file_path_list[idx].split('_')[-3] + '_' + label_file_path_list[idx].split('_')[-2], type_counts_list[idx]) for idx in range(len(label_file_path_list))]
+    counts_list.append(('All Sheets', type_counts_all))
+    
+    idx = 0
+    
+    fig, axes = plt.subplots(2, 4, figsize=(20, 10))
+    
+    for ax, (sheet_name, counts) in zip(axes.flatten(), counts_list):
         ordered_counts = counts.sort_index()
+        pie_colors = [palette[type_id] for type_id in ordered_counts.index]
+        
         wedges, texts, autotexts = ax.pie(
-            ordered_counts,
-            labels=None,
-            autopct='%1.1f%%',
-            startangle=90,
-            counterclock=False,
-            textprops={'fontproperties': SONG_BOLD_FONT},
-            colors=[palette[idx] for idx in ordered_counts.index]
+            ordered_counts, 
+            labels=None, 
+            autopct='%1.1f%%', 
+            startangle=90, 
+            counterclock=False, 
+            textprops={'fontproperties': SONG_BOLD_FONT}, 
+            colors=pie_colors
         )
-
-        legend_labels = [
-            f'{type_dict[idx]} ({ordered_counts[idx]})'
-            for idx in ordered_counts.index
+        
+        legend_labels = [ 
+            f'{type_dict[type_id]} ({ordered_counts[type_id]})' 
+            for type_id in ordered_counts.index 
         ]
-
+        
         ax.legend(
-            wedges,
-            legend_labels,
-            loc='upper center',
-            bbox_to_anchor=(0.5, 0),
-            ncol=3,
-            prop=SONG_BOLD_FONT,
+            wedges, 
+            legend_labels, 
+            loc='upper center', 
+            bbox_to_anchor=(0.5, 0), 
+            ncol=3, 
+            prop=SONG_BOLD_FONT, 
         )
+        
+        if idx < 6:
+            ax.set_title(f'{sheet_name} 类型分布', fontproperties=SONG_BOLD_FONT)
+        else:
+            ax.set_title('All sheets 类型分布', fontproperties=SONG_BOLD_FONT)
 
-        ax.set_title(f'{sheet_name_dict[sheet_name]} 类型分布', fontproperties=SONG_BOLD_FONT)
         ax.axis('equal')
+        idx += 1
+        
+    for i in range(idx, len(axes.flatten())):
+        axes.flatten()[i].axis('off')
 
     plt.tight_layout()
     plt.savefig(f'./results/images/category_distribution.png', dpi=600, bbox_inches='tight', pad_inches=0.1)

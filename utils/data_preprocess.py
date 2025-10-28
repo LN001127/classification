@@ -63,24 +63,28 @@ def single_frame_preprocess(data: dict):
 
 
 if __name__ == '__main__':
-    json_dir = './raw_data/20251020_112400_TRV8-2-D2D3251100008_MSF_TRK_IPis192.168.1.33_192.168.1.33@3077_export'
-    save_path = osp.join('./data/preprocessed_data', json_dir.split('/')[-1] + '-data_dict.pkl')
 
-    json_path_list = glob.glob(osp.join(json_dir, '*.json'))
-    data_dict = dict()
-    for json_path in tqdm(json_path_list):
-        try:
-            data = load_json_with_cleanup(json_path)
-        except json.JSONDecodeError:
-            print(f'Warning: Could not decode JSON from {json_path}. Skipping.')
-            continue
+    raw_data_pattern = './raw_data/172.21.213.76_MSF_TRK_*_export'
+    raw_data_path_list = glob.glob(raw_data_pattern)
 
-        try:
-            frame_number, frame_data = single_frame_preprocess(data)
-            data_dict[frame_number] = frame_data
-        except Exception as e:
-            print(f'Warning: Could not preprocess data from {json_path}. Skipping.')
-            continue
+    for raw_data_path in raw_data_path_list:
+        json_path_list = glob.glob(osp.join(raw_data_path, '*.json'))
+        data_dict = dict()
 
-    with open(save_path, 'wb') as f:
-        pickle.dump(data_dict, f)
+        for json_path in tqdm(json_path_list):
+            try:
+                data = load_json_with_cleanup(json_path)
+            except json.JSONDecodeError:
+                print(f'Warning: Could not decode JSON from {json_path}. Skipping.')
+                continue
+
+            try:
+                frame_number, frame_data = single_frame_preprocess(data)
+                data_dict[frame_number] = frame_data
+            except Exception as e:
+                print(f'Warning: Could not preprocess data from {json_path}. Skipping.')
+                continue
+
+        save_path = osp.join('./data/preprocessed_data', osp.basename(osp.normpath(raw_data_path)) + '-data_dict.pkl')
+        with open(save_path, 'wb') as f:
+            pickle.dump(data_dict, f)

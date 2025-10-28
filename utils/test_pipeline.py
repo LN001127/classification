@@ -718,10 +718,6 @@ def train_classifier(train_features, train_labels, test_features, test_labels,
     for key, value in catboost_params.items():
         print(Fore.MAGENTA + f'  {key}: {value}')
 
-    with open(output_dir / 'cat_config.yaml', 'w') as f:
-        yaml.dump(catboost_params, f, default_flow_style=False)
-    print('\n' + Fore.GREEN + f'Saved model configuration to {output_dir / "cat_config.yaml"}' + Style.RESET_ALL)
-
     print('\n' + '=' * 80)
     print(Fore.LIGHTCYAN_EX + '[Starting CatBoost classifier training]')
     model = CatBoostClassifier(**catboost_params)
@@ -732,6 +728,11 @@ def train_classifier(train_features, train_labels, test_features, test_labels,
         eval_set=(X_test, y_test),
         use_best_model=True
     )
+
+    catboost_params.pop('train_dir', None)
+    with open(output_dir / 'cat_config.yaml', 'w') as f:
+        yaml.dump(catboost_params, f, default_flow_style=False)
+    print('\n' + Fore.GREEN + f'Saved model configuration to {output_dir / "cat_config.yaml"}' + Style.RESET_ALL)
 
     return model, X_train_resampled, X_test, y_train_resampled, y_test
 

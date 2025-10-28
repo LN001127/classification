@@ -68,6 +68,8 @@ lightning_logs/
 *.pkl
 *.sav
 
+*.csv
+
 *.xlsx
 
 logs/

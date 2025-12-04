@@ -61,6 +61,9 @@ if __name__ == '__main__':
         label_only_ids = sorted(label_ids - trk_ids)
         trk_only_ids = sorted(trk_ids - label_ids)
 
+        print('\n' + '=' * 120 + '\n')
+        print(f'Label file: {label_file_path}')
+
         print(f'存在于label_df和trk_df_dict的trackId: \n{common_ids}\n')
         print(f'存在于label_df但不存在于trk_df_dict的trackId: \n{label_only_ids}\n')
         print(f'存在于trk_df_dict但不存在于label_df的trackId: \n{trk_only_ids}\n')

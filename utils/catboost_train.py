@@ -20,7 +20,7 @@ from colorama import init, Fore, Style
 from collections import Counter
 from pathlib import Path
 from datetime import datetime
-from catboost import CatBoostClassifier
+from catboost import CatBoostClassifier 
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, balanced_accuracy_score
 from sklearn.exceptions import UndefinedMetricWarning
 
@@ -127,7 +127,7 @@ def train_classifier(train_features, train_labels, test_features, test_labels,
         catboost_params = {
             'iterations': 5000, 'depth': 10, 'learning_rate': 0.01, 'loss_function': 'MultiClass',
             'random_seed': random_state, 'verbose': 100, 'early_stopping_rounds': 1000,
-            'border_count': 254, 'feature_border_type': 'GreedyLogSum', 'rsm': 0.9,
+            'border_count': 254, 'feature_border_type': 'GreedyLogSum',
             'bootstrap_type': 'Bayesian', 'bagging_temperature': 0.5, 'l2_leaf_reg': 6,
             'random_strength': 2
         }
@@ -136,14 +136,28 @@ def train_classifier(train_features, train_labels, test_features, test_labels,
         catboost_params['task_type'] = 'GPU'
         if 'devices' not in catboost_params:
              catboost_params['devices'] = '0'
+        # GPU 模式下，rsm 只在 pairwise 模式支持，MultiClass 模式下需要移除
+        catboost_params.pop('rsm', None)
     else:
         catboost_params['task_type'] = 'CPU'
         catboost_params.pop('devices', None)
         catboost_params['thread_count'] = -1
+        # CPU 模式下可以使用 rsm
+        if 'rsm' not in catboost_params:
+            catboost_params['rsm'] = 0.9
     
-    train_dir = osp.join(output_dir, 'catboost_infos')
+    # 创建 train_dir 和 tmp 子目录，确保 CatBoost 可以写入临时文件
+    train_dir = osp.abspath(osp.join(str(output_dir), 'catboost_infos'))
+    tmp_dir = osp.join(train_dir, 'tmp')
     os.makedirs(train_dir, exist_ok=True)
-    catboost_params['train_dir'] = str(train_dir)
+    os.makedirs(tmp_dir, exist_ok=True)
+    catboost_params['train_dir'] = train_dir
+    
+    # 设置环境变量，让 CatBoost 使用指定的临时目录
+    original_tmpdir = os.environ.get('TMPDIR') or os.environ.get('TMP') or os.environ.get('TEMP')
+    os.environ['TMPDIR'] = tmp_dir
+    os.environ['TMP'] = tmp_dir
+    os.environ['TEMP'] = tmp_dir
 
     if use_class_weights:
         if catboost_params.get('auto_class_weights') != 'Balanced':
@@ -160,14 +174,29 @@ def train_classifier(train_features, train_labels, test_features, test_labels,
 
     print('\n' + '=' * 80)
     print(Fore.LIGHTCYAN_EX + '[Starting CatBoost classifier training]')
-    model = CatBoostClassifier(**catboost_params)
-
-    model.fit(
-        X_train_resampled,
-        y_train_resampled,
-        eval_set=(X_test, y_test),
-        use_best_model=True
-    )
+    
+    # 保存当前工作目录，切换到 train_dir，避免路径问题
+    original_cwd = os.getcwd()
+    try:
+        os.chdir(train_dir)
+        model = CatBoostClassifier(**catboost_params)
+        model.fit(
+            X_train_resampled,
+            y_train_resampled,
+            eval_set=(X_test, y_test),
+            use_best_model=True
+        )
+    finally:
+        # 恢复原始工作目录和环境变量
+        os.chdir(original_cwd)
+        if original_tmpdir:
+            os.environ['TMPDIR'] = original_tmpdir
+            os.environ['TMP'] = original_tmpdir
+            os.environ['TEMP'] = original_tmpdir
+        else:
+            os.environ.pop('TMPDIR', None)
+            os.environ.pop('TMP', None)
+            os.environ.pop('TEMP', None)
 
     catboost_params.pop('train_dir', None)
     with open(output_dir / 'cat_config.yaml', 'w') as f:
@@ -264,17 +293,20 @@ def evaluate_model(model, X_train, X_test, y_train, y_test, output_dir):
 
 
 if __name__ == '__main__':
+    # 获取脚本所在目录的父目录（项目根目录）
+    script_dir = osp.dirname(osp.abspath(__file__))
+    project_root = osp.dirname(script_dir) if osp.basename(script_dir) == 'utils' else script_dir
 
     parser = argparse.ArgumentParser(description='Train classification model')
 
-    parser.add_argument('--data-dir', type=str, default='./data/classification_data', help='Data root directory')
-    parser.add_argument('--data-path-pattern', type=str, default='./data/pair_data/172.21.213.76_MSF_TRK_*_export-pair_data_dict.pkl', help='Data path pattern')
-    parser.add_argument('--output-dir', type=str, default='./results/checkpoints', help='Output directory')
+    parser.add_argument('--data-dir', type=str, default=osp.join(project_root, 'data', 'classification_data'), help='Data root directory')
+    parser.add_argument('--data-path-pattern', type=str, default=osp.join(project_root, 'data', 'pair_data_mobile', '*_export-pair_data_mobile_dict_mobile.pkl'), help='Data path pattern (default: mobile radar data)')
+    parser.add_argument('--output-dir', type=str, default=osp.join(project_root, 'results', 'checkpoints'), help='Output directory')
 
     parser.add_argument('--use-gpu', action='store_true', default=True, help='Use GPU')
-    parser.add_argument('--use-stratified-split', action='store_true', default=False, help='Use stratified split')
-    parser.add_argument('--test-size', type=float, default=0.2, help='Test size')
-    parser.add_argument('--test-file-idx', type=int, default=1, help='Test file index')
+    parser.add_argument('--use-stratified-split', action='store_false', default=False, help='Use stratified split')
+    parser.add_argument('--test-size', type=float, default=0.2, help='Test size (only used with stratified split)')
+    parser.add_argument('--test-file-idx', type=int, nargs='+', default=[1], help='Test file indices: [1] means file index 1 is test set, others are training set')
 
     parser.add_argument('--window-size', type=int, default=8, help='Window size')
     parser.add_argument('--remap', type=str, default='multi-class' , choices=['binary', 'multi-class'], help='Remap')
@@ -333,6 +365,12 @@ if __name__ == '__main__':
             print('  - If GPU is not available, will automatically fall back to CPU')
         else:
             print('[GPU Acceleration] ' + Fore.RED + 'GPU acceleration: DISABLED (CPU mode)' + Style.RESET_ALL)
+
+        print('\n' + '=' * 80)
+        print('[Data Source] ' + Fore.GREEN + 'Using Mobile Radar Data (pair_data_mobile)' + Style.RESET_ALL)
+        print(f'  - Test file indices: {args.test_file_idx}')
+        print(f'  - Training set: all files except indices {args.test_file_idx}')
+        print(f'  - Test set: files at indices {args.test_file_idx}')
 
         print('\n' + '=' * 80)
         train_features, train_labels, test_features, test_labels = load_classification_data(

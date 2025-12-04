@@ -64,7 +64,7 @@ def single_frame_preprocess(data: dict):
 
 if __name__ == '__main__':
 
-    raw_data_pattern = './raw_data/172.21.213.76_MSF_TRK_*_export'
+    raw_data_pattern = './raw_data/10.3.144.139_MSF_TRK_*_export'
     raw_data_path_list = glob.glob(raw_data_pattern)
 
     for raw_data_path in raw_data_path_list:

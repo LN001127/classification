@@ -1,6 +1,7 @@
 import glob
 import pickle
 import multiprocessing
+import os
 
 import os.path as osp
 import numpy as np
@@ -76,7 +77,7 @@ def load_track_data(pair_data_dict_list,
                     remap: Literal['binary', 'multi-class'] = 'multi-class',
                     stratified_split: bool = False, 
                     test_size: float = 0.2,
-                    test_file_idx: int = 1,
+                    test_file_idx: list = [1],
                     verbose: bool = False):
 
     def remap_category(category, remap):
@@ -160,7 +161,7 @@ def load_track_data(pair_data_dict_list,
                     'trk_data': trk_data['trk']
                 })
 
-            if idx != test_file_idx:
+            if idx not in test_file_idx:
                 train_obj_list.extend(current_obj_list)
                 if verbose: print(f'Added {len(current_obj_list)} objects to training set from file {idx}')
             else:
@@ -177,7 +178,8 @@ def extract_features_from_window(window_data, window_size=8):
 
     if len(frame_numbers) != window_size:
         return None
-
+    # if len(frame_numbers) < window_size + 5:
+    #     return feature_list, label_list
     trk_pos_x = list()
     trk_pos_y = list()
     trk_velo_x = list()
@@ -552,7 +554,7 @@ def generate_windowed_features(trk_obj_list,
 
 
 def load_classification_data(data_dir: str = './data/classification_data',
-                             data_path_pattern: str = './data/pair_data/172.21.213.76_MSF_TRK_*_export-pair_data_dict.pkl',
+                             data_path_pattern: str = './data/pair_data_mobile/*_export-pair_data_mobile_dict_mobile.pkl',
                              window_size: int = 8,
                              remap: Literal['binary', 'multi-class'] = 'multi-class',
                              task: Literal['rca', 'cca', 'whole'] = 'whole',
@@ -560,28 +562,58 @@ def load_classification_data(data_dir: str = './data/classification_data',
                              up_edge_distance: int = 150,
                              stratified_split: bool = False, 
                              test_size: float = 0.2,
-                             test_file_idx: int = 1,
+                             test_file_idx: list = [1],
                              verbose: bool = True):
     
     assert task in {'rca', 'cca', 'whole'}, 'Invalid task'
     assert remap in {'binary', 'multi-class'}, 'Invalid remap'
+   
+    # 将相对路径转换为绝对路径，基于当前工作目录
+    if not osp.isabs(data_path_pattern):
+        # 如果路径模式是相对路径，转换为绝对路径
+        abs_data_path_pattern = osp.abspath(data_path_pattern)
+    else:
+        abs_data_path_pattern = data_path_pattern
+    
+    pair_data_dict_list = sorted(glob.glob(abs_data_path_pattern))
+    print(">>> In load_classification_data, found files:", len(pair_data_dict_list))
+    for idx, p in enumerate(pair_data_dict_list):
+        print(f"   [{idx}] {p}")
+    
+    # 改进错误处理：提供详细的错误信息
+    if len(pair_data_dict_list) == 0:
+        raise FileNotFoundError(
+            f'No files found matching pattern: {data_path_pattern}\n'
+            f'Absolute pattern: {abs_data_path_pattern}\n'
+            f'Current working directory: {os.getcwd()}\n'
+            f'Please check the data_path_pattern parameter and ensure files exist.'
+        )
+    
+    invalid_indices = [idx for idx in test_file_idx if idx >= len(pair_data_dict_list)]
+    if invalid_indices:
+        raise ValueError(
+            f'Test file indices {invalid_indices} are out of range.\n'
+            f'Found {len(pair_data_dict_list)} files (valid indices: 0 to {len(pair_data_dict_list)-1}).\n'
+            f'Requested test_file_idx: {test_file_idx}.\n'
+            f'Please adjust test_file_idx to use valid indices.'
+        )
 
-    pair_data_dict_list = sorted(glob.glob(data_path_pattern))
-    assert len(pair_data_dict_list) > test_file_idx, 'Test file index out of range'
-
+    # Convert test_file_idx list to string format for filename
+    test_idx_str = '-'.join(map(str, test_file_idx))
+    
     file_name = str()
     if task == 'whole' and stratified_split:
         file_name = f'_split-{stratified_split}_size-{test_size}.pkl'
     elif task == 'whole' and not stratified_split:
-        file_name = f'_test-{test_file_idx}.pkl'
+        file_name = f'_test-{test_idx_str}.pkl'
     elif task == 'rca' and stratified_split:
         file_name = f'_downedge-{down_edge_distance}_upedge-{up_edge_distance}_split-{stratified_split}_size-{test_size}.pkl'
     elif task == 'rca' and not stratified_split:
-        file_name = f'_downedge-{down_edge_distance}_upedge-{up_edge_distance}_test-{test_file_idx}.pkl'
+        file_name = f'_downedge-{down_edge_distance}_upedge-{up_edge_distance}_test-{test_idx_str}.pkl'
     elif task == 'cca' and stratified_split:
         file_name = f'_downedge-{down_edge_distance}_split-{stratified_split}_size-{test_size}.pkl'
     elif task == 'cca' and not stratified_split:
-        file_name = f'_downedge-{down_edge_distance}_test-{test_file_idx}.pkl'
+        file_name = f'_downedge-{down_edge_distance}_test-{test_idx_str}.pkl'
 
     data_path = osp.join(data_dir, f'win-{window_size}_remap-{remap}_task-{task}{file_name}')
 

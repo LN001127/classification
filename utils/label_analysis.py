@@ -57,7 +57,7 @@ if __name__ == '__main__':
     
     idx = 0
     
-    fig, axes = plt.subplots(2, 4, figsize=(20, 10))
+    fig, axes = plt.subplots(2, 5, figsize=(20, 10))
     
     for ax, (sheet_name, counts) in zip(axes.flatten(), counts_list):
         ordered_counts = counts.sort_index()
@@ -87,7 +87,7 @@ if __name__ == '__main__':
             prop=SONG_BOLD_FONT, 
         )
         
-        if idx < 6:
+        if idx < 9:
             ax.set_title(f'{sheet_name} 类型分布', fontproperties=SONG_BOLD_FONT)
         else:
             ax.set_title('All sheets 类型分布', fontproperties=SONG_BOLD_FONT)
